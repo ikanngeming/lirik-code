@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
@@ -8,7 +8,7 @@ import {
 } from "@/lib/canvasRenderer";
 import { generateCodeLines } from "@/lib/codeGenerator";
 import { LANGUAGE_LIST } from "@/lib/languages";
-import { parseLrc } from "@/lib/lrcParser";
+import { parseLrc, wordsToLrc } from "@/lib/lrcParser";
 import { exportVideoToMp4, type ExportProgress } from "@/lib/mp4Exporter";
 import { SAMPLE_WORD_LRC } from "@/lib/sampleLrc";
 import type { LanguageId, StudioSettings } from "@/lib/types";
@@ -45,9 +45,12 @@ export function StudioApp() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSongTime, setCurrentSongTime] = useState(0);
 
-  const [transcribing, setTranscribing] = useState(false);
-  const [transcribeError, setTranscribeError] = useState<string | null>(null);
-  const [transcribeInfo, setTranscribeInfo] = useState<string | null>(null);
+  // Mode Tap-Sync Per-Kata (100% di browser tanpa AI)
+  const [tapModeOpen, setTapModeOpen] = useState(false);
+  const [plainLyrics, setPlainLyrics] = useState("");
+  const [tapActive, setTapActive] = useState(false);
+  const [tapIndex, setTapIndex] = useState(0);
+  const [tappedWords, setTappedWords] = useState<Array<{ word: string; start: number }>>([]);
 
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
@@ -58,7 +61,11 @@ export function StudioApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Parse LRC & hasilkan kode beragam sesuai bahasa + batas mulai/berhenti yang dipilih
+  const plainWordList = useMemo(
+    () => plainLyrics.trim().split(/\s+/).filter(Boolean),
+    [plainLyrics]
+  );
+
   const parsed = useMemo(
     () => parseLrc(lrcText, audioDuration),
     [lrcText, audioDuration]
@@ -85,7 +92,6 @@ export function StudioApp() {
   const totalClipEnd = clipEndSeconds + settings.outroDurationSeconds;
   const totalClipDuration = Math.max(1, totalClipEnd - clipStartSeconds);
 
-  // Pastikan posisi playhead selalu berada di dalam rentang klip aktif
   useEffect(() => {
     setCurrentSongTime((prev) => {
       if (prev < clipStartSeconds || prev > totalClipEnd) {
@@ -95,7 +101,6 @@ export function StudioApp() {
     });
   }, [clipStartSeconds, totalClipEnd]);
 
-  // Bersihkan ObjectURL audio dan export saat diganti
   useEffect(() => {
     return () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -108,7 +113,7 @@ export function StudioApp() {
     };
   }, [downloadUrl]);
 
-  // Render preview ke Canvas setiap kali waktu atau pengaturan berubah
+  // Render preview ke Canvas 1080x1920
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -125,7 +130,7 @@ export function StudioApp() {
     });
   }, [currentSongTime, clipStartSeconds, clipEndSeconds, codeLines, settings]);
 
-  // Loop playback real-time (tersinkron dengan elemen <audio> bila ada file lagu)
+  // Playback loop real-time
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -141,8 +146,7 @@ export function StudioApp() {
 
       if (audioEl && audioUrl && !audioEl.paused) {
         nextTime = audioEl.currentTime;
-        // Fade-out volume preview perlahan saat masuk outro
-        if (nextTime > clipEndSeconds) {
+        if (!tapActive && nextTime > clipEndSeconds) {
           const ft = Math.min(
             1,
             (nextTime - clipEndSeconds) / Math.max(0.2, settings.outroDurationSeconds)
@@ -155,7 +159,7 @@ export function StudioApp() {
         nextTime = currentSongTime + dt;
       }
 
-      if (nextTime >= totalClipEnd) {
+      if (!tapActive && nextTime >= totalClipEnd) {
         setCurrentSongTime(clipStartSeconds);
         setIsPlaying(false);
         if (audioEl) {
@@ -174,6 +178,7 @@ export function StudioApp() {
     return () => cancelAnimationFrame(rafId);
   }, [
     isPlaying,
+    tapActive,
     audioUrl,
     clipStartSeconds,
     clipEndSeconds,
@@ -182,16 +187,85 @@ export function StudioApp() {
     currentSongTime,
   ]);
 
+  // Handler Tap-Sync per kata (tekan Spasi atau tombol Tap)
+  const recordTapWord = useCallback(() => {
+    if (!tapActive || tapIndex >= plainWordList.length) return;
+    const nowTime =
+      audioRef.current && audioUrl ? audioRef.current.currentTime : currentSongTime;
+    const word = plainWordList[tapIndex];
+    const nextTapped = [...tappedWords, { word, start: nowTime }];
+    setTappedWords(nextTapped);
+    const nextIdx = tapIndex + 1;
+    setTapIndex(nextIdx);
+
+    if (nextIdx >= plainWordList.length) {
+      // Selesai semua kata -> simpan otomatis ke editor LRC
+      const generated = wordsToLrc(nextTapped, settings.artist, settings.title);
+      setLrcText(generated);
+      setSettings((s) => ({ ...s, startLineNumber: 1, endLineNumber: 0 }));
+      setTapActive(false);
+      setIsPlaying(false);
+      if (audioRef.current) audioRef.current.pause();
+    }
+  }, [
+    tapActive,
+    tapIndex,
+    plainWordList,
+    audioUrl,
+    currentSongTime,
+    tappedWords,
+    settings.artist,
+    settings.title,
+  ]);
+
+  // Shortcut keyboard Spasi saat Tap-Sync aktif
+  useEffect(() => {
+    if (!tapActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        e.preventDefault();
+        recordTapWord();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tapActive, recordTapWord]);
+
+  const startTapSync = async () => {
+    if (plainWordList.length === 0) return;
+    setTappedWords([]);
+    setTapIndex(0);
+    setTapActive(true);
+    setCurrentSongTime(0);
+    if (audioRef.current && audioUrl) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.volume = 1;
+      try {
+        await audioRef.current.play();
+      } catch {
+        // lanjut tanpa autoplay
+      }
+    }
+    setIsPlaying(true);
+  };
+
+  const finishTapSyncEarly = () => {
+    if (tappedWords.length > 0) {
+      setLrcText(wordsToLrc(tappedWords, settings.artist, settings.title));
+      setSettings((s) => ({ ...s, startLineNumber: 1, endLineNumber: 0 }));
+    }
+    setTapActive(false);
+    setIsPlaying(false);
+    if (audioRef.current) audioRef.current.pause();
+  };
+
   const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setAudioFile(file);
-    setTranscribeError(null);
-    setTranscribeInfo(null);
     const nextUrl = URL.createObjectURL(file);
     setAudioUrl(nextUrl);
 
-    // Isi judul default dari nama file jika masih default
     const baseName = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
     if (baseName) {
       setSettings((s) => ({ ...s, title: baseName }));
@@ -213,48 +287,6 @@ export function StudioApp() {
     }));
   };
 
-  const handleAutoTranscribe = async () => {
-    if (!audioFile) {
-      setTranscribeError("Unggah file lagu (.mp3 / .wav) terlebih dahulu.");
-      return;
-    }
-    setTranscribing(true);
-    setTranscribeError(null);
-    setTranscribeInfo(null);
-
-    try {
-      const fd = new FormData();
-      fd.append("file", audioFile);
-      fd.append("title", settings.title);
-      fd.append("artist", settings.artist);
-      fd.append("language", "id");
-
-      const res = await fetch("/api/transcribe", { method: "POST", body: fd });
-      const data = (await res.json()) as {
-        lrc?: string;
-        wordCount?: number;
-        provider?: string;
-        error?: string;
-      };
-
-      if (!res.ok || !data.lrc) {
-        throw new Error(data.error || "Gagal mengekstrak lirik otomatis.");
-      }
-
-      setLrcText(data.lrc);
-      setSettings((s) => ({ ...s, startLineNumber: 1, endLineNumber: 0 }));
-      setTranscribeInfo(
-        `Berhasil mengekstrak ${data.wordCount ?? 0} kata bertimestamp via ${data.provider}.`
-      );
-    } catch (err) {
-      setTranscribeError(
-        err instanceof Error ? err.message : "Gagal memproses transkripsi."
-      );
-    } finally {
-      setTranscribing(false);
-    }
-  };
-
   const togglePlay = async () => {
     const audioEl = audioRef.current;
     if (isPlaying) {
@@ -273,7 +305,7 @@ export function StudioApp() {
       try {
         await audioEl.play();
       } catch {
-        // Jika autoplay diblokir, tetap jalankan preview visual
+        // tetap jalankan preview visual
       }
     }
     setIsPlaying(true);
@@ -292,6 +324,7 @@ export function StudioApp() {
       return;
     }
     setIsPlaying(false);
+    setTapActive(false);
     if (audioRef.current) audioRef.current.pause();
 
     setExporting(true);
@@ -314,7 +347,6 @@ export function StudioApp() {
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
 
-      // Picu download otomatis
       const a = document.createElement("a");
       a.href = url;
       const safeName = (settings.title || "lirik-code")
@@ -341,7 +373,6 @@ export function StudioApp() {
 
   return (
     <div className="min-h-screen bg-[#07090F] text-slate-100">
-      {/* Audio tersembunyi untuk sinkronisasi preview real-time */}
       {audioUrl ? (
         <audio
           ref={audioRef}
@@ -360,7 +391,7 @@ export function StudioApp() {
               lirik-code <span className="text-sky-400">studio</span>
             </h1>
             <p className="text-xs text-slate-400">
-              Generator video lirik kode 9:16 (1080x1920, 30fps) • Export MP4 langsung di browser
+              100% di browser tanpa AI • Export MP4 Canvas + WebCodecs (1080x1920, 30fps)
             </p>
           </div>
 
@@ -376,12 +407,12 @@ export function StudioApp() {
       </header>
 
       <main className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
-        {/* KOLOM KIRI: Kontrol, Upload, Bahasa, Pemotong Lirik */}
+        {/* KOLOM KIRI */}
         <section className="space-y-5 lg:col-span-7">
-          {/* 1. File Lagu & Auto Lirik Per-Kata */}
+          {/* 1. File Lagu & Tap-Sync Per-Kata */}
           <div className="rounded-xl border border-slate-800 bg-[#0C101A] p-4 sm:p-5">
             <h2 className="mb-3 text-sm font-semibold text-slate-200">
-              1. File Lagu & Lirik Per-Kata
+              1. File Lagu & Lirik Per-Kata (Tanpa AI)
             </h2>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -399,7 +430,7 @@ export function StudioApp() {
               </label>
 
               <label className="flex flex-col gap-1.5 rounded-lg border border-dashed border-slate-700 bg-slate-900/60 p-3 text-xs hover:border-purple-500/70">
-                <span className="font-medium text-slate-200">Unggah File .LRC (Opsional)</span>
+                <span className="font-medium text-slate-200">Unggah File .LRC</span>
                 <span className="text-slate-400">Mendukung format per-kata & per-baris</span>
                 <input
                   type="file"
@@ -410,29 +441,68 @@ export function StudioApp() {
               </label>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center gap-3">
+            <div className="mt-3">
               <button
                 type="button"
-                onClick={handleAutoTranscribe}
-                disabled={transcribing || !audioFile}
-                className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-45"
+                onClick={() => setTapModeOpen((v) => !v)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-sky-300 hover:border-sky-500"
               >
-                {transcribing ? "Mengekstrak lirik per-kata..." : "Auto Lirik Per-Kata dari Lagu"}
+                {tapModeOpen
+                  ? "Tutup Tap-Sync Per-Kata"
+                  : "Buat Timestamp Per-Kata Manual (Tap Spasi)"}
               </button>
-              <span className="text-xs text-slate-400">
-                Memakai Groq/OpenAI Whisper via Vercel API Route, atau edit LRC langsung di bawah.
-              </span>
             </div>
 
-            {transcribeError ? (
-              <p className="mt-2.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
-                {transcribeError}
-              </p>
-            ) : null}
-            {transcribeInfo ? (
-              <p className="mt-2.5 rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">
-                {transcribeInfo}
-              </p>
+            {tapModeOpen ? (
+              <div className="mt-3 space-y-3 rounded-lg border border-slate-800 bg-[#070A12] p-3">
+                <p className="text-xs text-slate-400">
+                  Tempel lirik polos tanpa timestamp, klik <strong>Mulai Tap-Sync</strong>, lalu tekan tombol <strong>Spasi</strong> tiap kali penyanyi menyanyikan kata yang disorot.
+                </p>
+                <textarea
+                  rows={3}
+                  value={plainLyrics}
+                  onChange={(e) => setPlainLyrics(e.target.value)}
+                  placeholder="Tempel lirik polos di sini..."
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-xs text-slate-100"
+                />
+                {!tapActive ? (
+                  <button
+                    type="button"
+                    disabled={plainWordList.length === 0}
+                    onClick={startTapSync}
+                    className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
+                  >
+                    Mulai Tap-Sync ({plainWordList.length} kata)
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between rounded-lg border border-sky-500/40 bg-sky-950/30 px-3 py-2">
+                      <span className="text-xs text-slate-300">
+                        Kata berikutnya ({tapIndex + 1}/{plainWordList.length}):
+                      </span>
+                      <span className="font-mono text-base font-bold text-sky-300">
+                        {plainWordList[tapIndex] ?? "Selesai"}
+                      </span>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={recordTapWord}
+                        className="flex-1 rounded-lg bg-sky-500 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400"
+                      >
+                        Tap Kata Ini (atau tekan Spasi)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={finishTapSyncEarly}
+                        className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"
+                      >
+                        Simpan & Stop
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             ) : null}
           </div>
 
@@ -566,7 +636,7 @@ export function StudioApp() {
               </div>
             ) : (
               <p className="mb-3 rounded-lg border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
-                Belum ada lirik berstempel waktu. Unggah file .lrc, klik Auto Lirik, atau tempel LRC di kotak bawah.
+                Belum ada lirik berstempel waktu. Unggah file .lrc, gunakan Tap-Sync di atas, atau tempel LRC di kotak bawah.
               </p>
             )}
 
@@ -583,7 +653,7 @@ export function StudioApp() {
             />
           </div>
 
-          {/* 4. Pengaturan Visual, Hewan ON/OFF, Glow, Kamera, & Outro */}
+          {/* 4. Pengaturan Visual, Hewan ON/OFF, Glow, Kamera, & Sinkronisasi */}
           <div className="rounded-xl border border-slate-800 bg-[#0C101A] p-4 sm:p-5">
             <h2 className="mb-3 text-sm font-semibold text-slate-200">
               4. Visual, Hewan Berjalan (ON/OFF), Glow & Sinkronisasi
@@ -694,7 +764,7 @@ export function StudioApp() {
           </div>
         </section>
 
-        {/* KOLOM KANAN: Preview Real-Time 9:16 + Tombol Export MP4 */}
+        {/* KOLOM KANAN: Preview Real-Time 9:16 + Export MP4 WebCodecs */}
         <section className="lg:col-span-5">
           <div className="sticky top-6 rounded-xl border border-slate-800 bg-[#0C101A] p-4 sm:p-5">
             <div className="mb-3 flex items-center justify-between">
@@ -715,7 +785,6 @@ export function StudioApp() {
               />
             </div>
 
-            {/* Scrubber & Play/Pause */}
             <div className="mt-4 space-y-3">
               <input
                 type="range"
@@ -749,7 +818,6 @@ export function StudioApp() {
                 </button>
               </div>
 
-              {/* Tombol Export MP4 H.264 + AAC */}
               <div className="border-t border-slate-800 pt-3">
                 {!exporting ? (
                   <button
@@ -757,7 +825,7 @@ export function StudioApp() {
                     onClick={handleExport}
                     className="w-full rounded-lg bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 transition hover:bg-sky-400"
                   >
-                    Export MP4 (1080x1920 H.264 + AAC)
+                    Export MP4 (Canvas + WebCodecs H.264 + AAC)
                   </button>
                 ) : (
                   <div className="space-y-2">

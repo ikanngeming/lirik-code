@@ -1,15 +1,14 @@
 # Lirik Code Studio
 
-Website pembuat video lirik bergaya kode editor VS Code tema gelap (vertikal `9:16`, `1080x1920`, `30fps`) yang berjalan 100% di browser dan siap di-deploy ke **Vercel**.
+Website pembuat video lirik bergaya kode editor VS Code tema gelap (vertikal `9:16`, `1080x1920`, `30fps`) yang berjalan **100% di browser tanpa AI dan tanpa API key**, siap deploy gratis di **Vercel**.
 
 ## Fitur Utama
 
-- **7 Bahasa Pemrograman**: TypeScript, JavaScript, Python, PHP, C++, Rust, dan Bash — masing-masing dengan ikon tab, generator pola sintaks beragam per-kata, dan syntax highlighting sendiri.
-- **Auto Lirik Per-Kata dari File Lagu**: unggah MP3/WAV lalu klik **Auto Lirik Per-Kata** (menggunakan Groq Whisper atau OpenAI Whisper lewat API Route Vercel), atau unggah/tempel file `.lrc` secara manual.
-- **Atur Titik Mulai & Berhenti Video**: pilih baris/kata berhenti langsung dari daftar lirik; akhir video otomatis menutup blok kode, menggelap halus, dan mengecilkan musik perlahan.
-- **Kamera 3D Makro & Glow**: perspektif 3D bergerak kontinu, tracking kursor di tengah layar, depth of field, refleksi halus, popup IntelliSense, dan intro animasi (`@author ikanngeming`, bunga, ikan, kucing & rubah).
-- **Toggle ON/OFF Hewan Berjalan**: nyalakan atau matikan animasi kucing, kelinci, dan rubah yang berjalan di atas lirik aktif.
-- **Export MP4 Langsung di Browser**: menggunakan WebCodecs (`H.264` + `AAC`) + `mp4-muxer`, cepat dan tanpa server render berbayar.
+- **Export Video MP4 di Browser (Canvas + WebCodecs H.264 + AAC)**: cepat, gratis, tanpa server render, dan menyertakan audio fade-out di akhir video.
+- **7 Bahasa Pemrograman**: TypeScript, JavaScript, Python, PHP, C++, Rust, dan Bash.
+- **Lirik Per-Kata Tanpa AI**: unggah/tempel file `.lrc` per-kata atau gunakan fitur **Tap-Sync Per-Kata** (putar lagu lalu tekan `Spasi` mengikuti vokal).
+- **Atur Titik Mulai & Berhenti Video**: pilih baris mulai dan berhenti langsung dari daftar lirik; akhir video otomatis menutup blok kode, menggelap halus, dan mengecilkan musik perlahan.
+- **Kamera 3D, Glow, Intro & ON/OFF Hewan Berjalan**: perspektif 3D bergerak kontinu, glow lirik terang, refleksi halus, popup IntelliSense, intro `@author ikanngeming`, serta toggle ON/OFF kucing, kelinci, dan rubah di atas lirik.
 
 ## Menjalankan Lokal
 
@@ -20,6 +19,5 @@ npm run dev
 
 ## Deploy ke Vercel
 
-1. Import repositori GitHub ini di [vercel.com](https://vercel.com).
-2. (Opsional) Tambahkan `GROQ_API_KEY` (atau `OPENAI_API_KEY`) di **Settings > Environment Variables** agar fitur **Auto Lirik Per-Kata** aktif.
-3. Klik **Deploy**.
+1. Import repositori `ikanngeming/lirik-code` di [vercel.com](https://vercel.com).
+2. Klik **Deploy** (tidak perlu Environment Variables atau API key).
