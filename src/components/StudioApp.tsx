@@ -2,6 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  transcribeAudioInBrowser,
+  type TranscribeProgress,
+} from "@/lib/browserTranscriber";
+import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   renderLyricFrame,
@@ -45,7 +49,16 @@ export function StudioApp() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSongTime, setCurrentSongTime] = useState(0);
 
-  // Mode Tap-Sync Per-Kata (100% di browser tanpa AI)
+  // Transkripsi otomatis lokal di browser (tanpa API key)
+  const [transcribeLang, setTranscribeLang] = useState<
+    "indonesian" | "english" | "auto"
+  >("indonesian");
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcribeProgress, setTranscribeProgress] =
+    useState<TranscribeProgress | null>(null);
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+
+  // Mode Tap-Sync Per-Kata (manual di browser)
   const [tapModeOpen, setTapModeOpen] = useState(false);
   const [plainLyrics, setPlainLyrics] = useState("");
   const [tapActive, setTapActive] = useState(false);
@@ -259,6 +272,41 @@ export function StudioApp() {
     if (audioRef.current) audioRef.current.pause();
   };
 
+  const handleBrowserTranscribe = async () => {
+    if (!audioFile) {
+      setTranscribeError("Unggah file lagu (MP3 / WAV) terlebih dahulu.");
+      return;
+    }
+    setTranscribing(true);
+    setTranscribeError(null);
+    setTranscribeProgress({
+      stage: "decoding",
+      percent: 2,
+      message: "Memulai transkripsi lokal di browser...",
+    });
+
+    try {
+      const { lrc } = await transcribeAudioInBrowser({
+        audioFile,
+        language: transcribeLang,
+        artist: settings.artist,
+        title: settings.title,
+        onProgress: setTranscribeProgress,
+      });
+      setLrcText(lrc);
+      setSettings((s) => ({ ...s, startLineNumber: 1, endLineNumber: 0 }));
+    } catch (err) {
+      setTranscribeError(
+        err instanceof Error
+          ? err.message
+          : "Gagal mentranskrip audio di browser."
+      );
+      setTranscribeProgress(null);
+    } finally {
+      setTranscribing(false);
+    }
+  };
+
   const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -441,17 +489,67 @@ export function StudioApp() {
               </label>
             </div>
 
-            <div className="mt-3">
+            <div className="mt-3 flex flex-wrap items-center gap-2.5">
+              <select
+                aria-label="Bahasa vokal lagu"
+                value={transcribeLang}
+                onChange={(e) =>
+                  setTranscribeLang(
+                    e.target.value as "indonesian" | "english" | "auto"
+                  )
+                }
+                disabled={transcribing}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200"
+              >
+                <option value="indonesian">Bahasa Lagu: Indonesia</option>
+                <option value="english">Bahasa Lagu: Inggris</option>
+                <option value="auto">Bahasa Lagu: Otomatis</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={handleBrowserTranscribe}
+                disabled={transcribing || !audioFile}
+                className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sky-500 disabled:opacity-45"
+              >
+                {transcribing
+                  ? "Mentranskrip di Browser..."
+                  : "Transkrip Otomatis Lagu -> Lirik Per-Detik"}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setTapModeOpen((v) => !v)}
                 className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-medium text-sky-300 hover:border-sky-500"
               >
                 {tapModeOpen
-                  ? "Tutup Tap-Sync Per-Kata"
-                  : "Buat Timestamp Per-Kata Manual (Tap Spasi)"}
+                  ? "Tutup Tap-Sync"
+                  : "Tap-Sync Manual (Spasi)"}
               </button>
             </div>
+
+            {transcribeProgress ? (
+              <div className="mt-3 space-y-1.5 rounded-lg border border-slate-800 bg-[#070A12] p-3">
+                <div className="flex items-center justify-between text-xs text-slate-300">
+                  <span>{transcribeProgress.message}</span>
+                  <span className="font-mono font-semibold text-sky-400">
+                    {transcribeProgress.percent}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-sky-400 transition-all"
+                    style={{ width: `${transcribeProgress.percent}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {transcribeError ? (
+              <p className="mt-2.5 rounded-lg border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs text-rose-200">
+                {transcribeError}
+              </p>
+            ) : null}
 
             {tapModeOpen ? (
               <div className="mt-3 space-y-3 rounded-lg border border-slate-800 bg-[#070A12] p-3">

@@ -730,15 +730,25 @@ export function renderLyricFrame(params: RenderFrameParams): void {
 
   const chromeReveal = easeOutCubic(clamp(elapsed / 1.1, 0, 1));
 
-  // Kamera 3D bergerak kontinu di setiap frame
+  // Kamera 3D bergerak kontinu & halus di setiap frame (tanpa loncatan biner saat ketik/jeda)
   const motion = settings.cameraMotion;
   const sectionPhase = (smoothIndex / 2) * Math.PI;
-  const zoom = 1.18 + (Math.sin(elapsed * 0.72) * 0.05 + (isActivelyTyping ? 0.04 : 0)) * motion;
-  const rollRad = Math.sin(elapsed * 0.48 + sectionPhase * 0.35) * 0.036 * motion;
-  const skewX = Math.sin(sectionPhase + elapsed * 0.35) * 0.075 * motion;
-  const skewY = Math.cos(elapsed * 0.6 + sectionPhase * 0.5) * 0.032 * motion;
-  const driftX = Math.sin(elapsed * 0.78) * 14 * motion;
-  const driftY = Math.cos(elapsed * 0.64) * 11 * motion;
+  const smoothZoomWave =
+    Math.sin(elapsed * 0.52) * 0.055 +
+    Math.cos(elapsed * 0.24 + sectionPhase * 0.35) * 0.032;
+  const zoom = 1.2 + smoothZoomWave * motion;
+  const rollRad =
+    (Math.sin(elapsed * 0.42 + sectionPhase * 0.3) * 0.028 +
+      Math.cos(elapsed * 0.19) * 0.01) *
+    motion;
+  const skewX =
+    (Math.sin(sectionPhase * 0.85 + elapsed * 0.28) * 0.068 +
+      Math.cos(elapsed * 0.45) * 0.015) *
+    motion;
+  const skewY =
+    Math.cos(elapsed * 0.48 + sectionPhase * 0.4) * 0.026 * motion;
+  const driftX = Math.sin(elapsed * 0.62) * 12 * motion;
+  const driftY = Math.cos(elapsed * 0.49) * 9 * motion;
 
   // Ukur karakter monospace untuk tracking kursor di tengah layar
   ctx.font = `700 ${FONT_SIZE}px "JetBrains Mono", monospace`;
